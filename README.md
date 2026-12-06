@@ -1,6 +1,6 @@
 # multi-head-01 — Multi-Head Display Controller
 
-**Version 1.1.0-rc.3**
+**Version 1.1.0-rc.4**
 
 
 A system drop-in for [unicorn-viz](https://github.com/iDoMeteor/unicorn-viz).
@@ -89,6 +89,11 @@ Subsystem — not discoverable as a playlist effect.
 
 ## Changelog
 
+- **1.1.0-rc.4** — Audit 2026-11-27 fixes: the Displays page draws from the
+  display list the main thread last enumerated instead of querying SDL from
+  the Control Room's raster thread; SAVE refuses an exclude that sits between
+  included displays (the window would still cover it) and the page flags it;
+  a display whose bounds query fails no longer shifts the others' indices.
 - **1.1.0-rc.3** — **Displays page: live-applied excludes, a RESET fix, and
   per-window monitor assignment** (multihead Control Room surface consensus,
   `docs/planning/multihead-control-room-surface-2026-09-21.md`).

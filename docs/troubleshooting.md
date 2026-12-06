@@ -2,7 +2,7 @@
 
 Owner: Drop-in Maintainers
 Status: active
-Last updated: 2026-06-05
+Last updated: 2026-12-05
 
 ## Purpose
 
@@ -25,6 +25,9 @@ Troubleshooting guide for display topology and mirroring behavior.
 - Confirm `display_mode` is `span_included` or `mirror_included`.
 - Confirm `exclude_display_indices` uses raw SDL display numbers.
 - If using `span_all` or `mirror_all`, note that excludes are intentionally ignored.
+- If the reserved display sits between two included displays, it cannot be
+  freed: the window covers the whole rectangle around them (see
+  configuration.md).  Look for "still covers them" in the log.
 
 ### Mirror performance is poor
 

@@ -2,7 +2,7 @@
 
 Owner: Drop-in Maintainers
 Status: active
-Last updated: 2026-06-05
+Last updated: 2026-12-05
 
 ## Purpose
 
@@ -28,6 +28,12 @@ exclude_display_indices = [0]    # optional, *_included modes only
 - `span_all` and `mirror_all` always use all detected displays.
 - If excludes remove all displays in an included-mode, the controller falls
   back to using all displays.
+- Only a display at the **edge** of the arrangement can be excluded.  The show
+  window is one rectangle around the included displays, so a display sitting
+  between two included ones stays covered (span draws across it, mirror leaves
+  it black).  The Displays page refuses to save such a selection, and an
+  interior exclude in `config.toml` logs a warning at every display
+  enumeration.
 
 ## Related Docs
 

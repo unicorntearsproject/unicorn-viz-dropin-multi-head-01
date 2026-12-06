@@ -8,7 +8,7 @@ abandoned.
 """
 from __future__ import annotations
 
-__version__ = '1.1.0-rc.3'
+__version__ = '1.1.0-rc.4'
 
 import logging
 from typing import Any
@@ -24,6 +24,31 @@ DROPIN_CAPABILITIES = {
     'name': 'multihead',
     'class_symbol': 'MultiHeadController',
 }
+
+
+def covered_excludes(
+    excluded: 'set[int] | frozenset[int]', displays: list[tuple[int, int, int, int, int]],
+) -> list[int]:
+    """Excluded displays the span/mirror window would still cover.
+
+    The window is one rectangle, the union of the included displays
+    (MATE-X11-MULTIHEAD-NOTES.md), so excluding a display that overlaps that
+    union frees nothing: span draws across it, mirror leaves it black (audit
+    2026-11-27 P2-11).  ``displays`` is ``(index, x, y, w, h)`` per display.
+    Returns the sorted covered indices; empty when every exclude is at an
+    edge or nothing would be included at all.
+    """
+    included = [d for d in displays if d[0] not in excluded]
+    if not included:
+        return []
+    ux0 = min(d[1] for d in included)
+    uy0 = min(d[2] for d in included)
+    ux1 = max(d[1] + d[3] for d in included)
+    uy1 = max(d[2] + d[4] for d in included)
+    return sorted(
+        idx for idx, x, y, w, h in displays
+        if idx in excluded and min(x + w, ux1) > max(x, ux0) and min(y + h, uy1) > max(y, uy0)
+    )
 
 
 class MultiHeadController:
@@ -72,6 +97,15 @@ class MultiHeadController:
                 cfg.get('window', 'exclude_display_indices', default=[])
             )
         self._display_layouts_all: list[tuple[int, int, int, int]] = []
+        # SDL display index of each _display_layouts_all entry.  A display
+        # whose bounds query fails is left out, so list position is not the
+        # SDL index (audit 2026-11-27 P3-18).
+        self._display_ids_all: list[int] = []
+        # Every display as (index, x, y, w, h), refreshed on the main thread
+        # by each enumeration.  The Displays page draws on the Control Room's
+        # raster thread and reads only this copy: SDL's video API is not
+        # thread-safe (audit 2026-11-27 P2-9).
+        self._detected_displays: list[tuple[int, int, int, int, int]] = []
         self._display_layouts: list[tuple[int, int, int, int]] = []
         self._active_display_indices: list[int] = []
         self._readback_pbos: list[moderngl.Buffer] = []
@@ -112,15 +146,18 @@ class MultiHeadController:
 
     def _refresh_active_layouts(self) -> None:
         """Refresh the layout set used by span/mirror operations."""
+        ids = self._display_ids_all
+        if len(ids) != len(self._display_layouts_all):
+            ids = list(range(len(self._display_layouts_all)))
         use_filtered = self._display_mode in {'span_included', 'mirror_included'} and bool(self._excluded_display_indices)
         if not use_filtered:
-            self._active_display_indices = list(range(len(self._display_layouts_all)))
+            self._active_display_indices = list(ids)
             self._display_layouts = list(self._display_layouts_all)
             return
 
         active_items = [
             (idx, layout)
-            for idx, layout in enumerate(self._display_layouts_all)
+            for idx, layout in zip(ids, self._display_layouts_all, strict=True)
             if idx not in self._excluded_display_indices
         ]
         if not active_items:
@@ -128,7 +165,7 @@ class MultiHeadController:
                 'window.exclude_display_indices removed every display for %s; ignoring excludes',
                 self._display_mode,
             )
-            self._active_display_indices = list(range(len(self._display_layouts_all)))
+            self._active_display_indices = list(ids)
             self._display_layouts = list(self._display_layouts_all)
             return
 
@@ -184,17 +221,21 @@ class MultiHeadController:
         """Log visible SDL displays and return detected display count."""
         count = int(sdl2.SDL_GetNumVideoDisplays())
         self._display_layouts_all = []
+        self._display_ids_all = []
         self._display_layouts = []
         self._active_display_indices = []
         if count <= 0:
             log.warning('SDL reported no video displays; defaulting to display 0')
             self._display_layouts_all = [(0, 0, width, height)]
+            self._display_ids_all = [0]
+            self._detected_displays = []
             self._refresh_active_layouts()
             return 1
         for idx in range(count):
             bounds = sdl2.SDL_Rect()
             if sdl2.SDL_GetDisplayBounds(idx, bounds) == 0:
                 self._display_layouts_all.append((bounds.x, bounds.y, bounds.w, bounds.h))
+                self._display_ids_all.append(idx)
                 log.info(
                     'Display %d: origin=(%d,%d) size=%dx%d',
                     idx,
@@ -203,6 +244,12 @@ class MultiHeadController:
                     bounds.w,
                     bounds.h,
                 )
+            else:
+                log.warning('SDL_GetDisplayBounds failed for display %d; leaving it out', idx)
+        self._detected_displays = [
+            (idx, int(x), int(y), int(w), int(h))
+            for idx, (x, y, w, h) in zip(self._display_ids_all, self._display_layouts_all, strict=True)
+        ]
         self._refresh_active_layouts()
         if self._excluded_display_indices and self._display_mode in {'span_included', 'mirror_included'}:
             log.info(
@@ -210,6 +257,13 @@ class MultiHeadController:
                 self._display_mode,
                 ', '.join(str(idx) for idx in sorted(self._excluded_display_indices)),
             )
+            covered = covered_excludes(self._excluded_display_indices, self._detected_displays)
+            if covered:
+                log.warning(
+                    'Excluded display(s) %s sit inside the included displays; the %s window '
+                    'still covers them (only an edge display can be freed)',
+                    ', '.join(str(idx) for idx in covered), self._display_mode,
+                )
         return count
 
     def resolve_display_mode(self) -> str:
@@ -246,6 +300,9 @@ class MultiHeadController:
         though *acting* on the change still needs one (excludes are a
         next-launch preference, not live -- see ``_pending_excluded_display_
         indices``).
+
+        Main thread only (SDL video calls); it also refreshes the copy the
+        Displays page draws from on the Control Room's raster thread.
         """
         displays: list[tuple[int, int, int, int, int]] = []
         count = max(1, int(sdl2.SDL_GetNumVideoDisplays()))
@@ -254,6 +311,7 @@ class MultiHeadController:
             if sdl2.SDL_GetDisplayBounds(idx, bounds) != 0:
                 continue
             displays.append((idx, int(bounds.x), int(bounds.y), int(bounds.w), int(bounds.h)))
+        self._detected_displays = list(displays)
         return displays
 
     @property
@@ -406,7 +464,9 @@ class MultiHeadController:
         x, y, w, h = canvas.rect
         small, heading = canvas.fonts['small'], canvas.fonts['heading']
 
-        displays = self.all_detected_displays()
+        # Raster thread: the main thread's last enumeration, never a live SDL
+        # query (core re-enumerates on every display hot-plug event).
+        displays = list(self._detected_displays)
         self._page_selected_idx = max(0, min(self._page_selected_idx, len(displays) - 1)) if displays else 0
         active_mode = self.display_mode
         modes = list(self.supported_display_modes()) or ['single']
@@ -505,6 +565,11 @@ class MultiHeadController:
         )
         self._draw_button(canvas, (x + 216, by_, 140, 30), 'RESET', 'reset_excludes', None)
         self._draw_button(canvas, (x + 366, by_, 170, 30), 'SAVE', 'save_excludes', None, accent=theme.success)
+        covered = covered_excludes(pending, displays)
+        if covered:
+            names = ', '.join(f'D{idx}' for idx in covered)
+            draw.text((x + 552, by_ + 8), f'{names}: between included displays, cannot be freed',
+                      font=small, fill=theme.warn)
         behavior = self._MODE_BEHAVIOR.get(active_mode, '')
         draw.text((x + 16, by_ + 42), f'Mode: {active_mode} -- {behavior}', font=small, fill=theme.text_dim)
 
@@ -541,6 +606,14 @@ class MultiHeadController:
             self.reset_pending_excludes()
             return 'Monitor excludes reset'
         if action == 'save_excludes':
+            # Refused rather than "fixed up": the window is one rectangle, so
+            # an interior exclude can only be honored by also dropping every
+            # display on one side of it, and which side is the operator's call.
+            covered = covered_excludes(self._pending_excluded_display_indices, self.all_detected_displays())
+            if covered:
+                names = ', '.join(str(idx) for idx in covered)
+                return (f'Not saved: display {names} sits between included displays and would stay '
+                        'covered. Exclude only displays at the edge.')
             _indices, applied = self.save_pending_excludes()
             return 'Monitor excludes saved' if applied else 'Monitor excludes saved (live relayout failed -- check logs)'
         if action in ('move_mixer', 'move_control_room'):
@@ -593,8 +666,11 @@ class MultiHeadController:
 
     def display_bounds(self, display_index: int, width: int, height: int) -> sdl2.SDL_Rect | None:
         """Return display bounds for selected SDL display, if available."""
-        if 0 <= display_index < len(self._display_layouts_all):
-            x, y, w, h = self._display_layouts_all[display_index]
+        ids = self._display_ids_all
+        if len(ids) != len(self._display_layouts_all):
+            ids = list(range(len(self._display_layouts_all)))
+        if display_index in ids:
+            x, y, w, h = self._display_layouts_all[ids.index(display_index)]
             bounds = sdl2.SDL_Rect()
             bounds.x = x
             bounds.y = y
@@ -645,7 +721,7 @@ class MultiHeadController:
     def rebuild_multihead_outputs(self, width: int, height: int) -> int:
         """Refresh display topology after SDL display events."""
         self.log_video_displays(width, height)
-        if self._display_index_requested < 0 or self._display_index_requested >= len(self._display_layouts_all):
+        if self._display_index_requested not in self._display_ids_all:
             self._display_index = 0
         else:
             self._display_index = self._display_index_requested

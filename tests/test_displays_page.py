@@ -96,6 +96,8 @@ _DISPLAYS = [(0, 0, 0, 1920, 1080), (1, 1920, 0, 1920, 1080)]
 def _mh(**window) -> 'MultiHeadController':
     mh = MultiHeadController(_Cfg(**window))
     mh.all_detected_displays = lambda: list(_DISPLAYS)
+    # The page draws from the main thread's last enumeration (1.1.0-rc.4).
+    mh._detected_displays = list(_DISPLAYS)
     return mh
 
 
@@ -262,6 +264,7 @@ def test_draw_displays_page_emits_mode_and_select_hotspots() -> None:
 def test_draw_displays_page_handles_no_displays() -> None:
     mh = _mh()
     mh.all_detected_displays = lambda: []
+    mh._detected_displays = []
     canvas = _FakeCanvas()
     mh._draw_displays_page(canvas)  # must not raise
     actions = {h[0] for h in canvas.hotspots}
