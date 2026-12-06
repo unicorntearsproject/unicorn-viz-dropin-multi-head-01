@@ -1,6 +1,6 @@
 # multi-head-01 — Multi-Head Display Controller
 
-**Version 1.1.0-rc.4**
+**Version 1.1.0-rc.5**
 
 
 A system drop-in for [unicorn-viz](https://github.com/iDoMeteor/unicorn-viz).
@@ -89,6 +89,11 @@ Subsystem — not discoverable as a playlist effect.
 
 ## Changelog
 
+- **1.1.0-rc.5** — `resolve_display_mode()` re-filters the cached layouts, so
+  excludes apply without waiting for the next enumeration (latent: core
+  re-enumerates after every mode change).  Public `set_display_mode()`,
+  `set_display_index()` and `active_display_indices` for core, which still
+  writes and reads the private fields (audit 2026-11-27 P3-20, P3-21).
 - **1.1.0-rc.4** — Audit 2026-11-27 fixes: the Displays page draws from the
   display list the main thread last enumerated instead of querying SDL from
   the Control Room's raster thread; SAVE refuses an exclude that sits between

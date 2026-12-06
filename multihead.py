@@ -8,7 +8,7 @@ abandoned.
 """
 from __future__ import annotations
 
-__version__ = '1.1.0-rc.4'
+__version__ = '1.1.0-rc.5'
 
 import logging
 from typing import Any
@@ -285,7 +285,32 @@ class MultiHeadController:
             self._display_mode = 'single'
             return self._display_mode
         self._display_mode = self._display_mode_requested
+        # Re-filter the cached layouts for the resolved mode so excludes
+        # apply without waiting for the next enumeration (audit 2026-11-27
+        # P3-20; core re-enumerates after every mode change anyway).  Before
+        # the first enumeration there is nothing to filter.
+        if self._display_layouts_all:
+            self._refresh_active_layouts()
         return self._display_mode
+
+    # Public setters/readers for core (audit 2026-11-27 P3-21), so the app
+    # stops writing and reading this controller's private fields.  Same
+    # semantics as core's current ``setattr`` calls: no validation here;
+    # ``resolve_display_mode()`` / ``resolve_display_index()`` resolve them.
+    def set_display_mode(self, mode: str) -> None:
+        """Set the requested and current display mode (resolved later)."""
+        self._display_mode_requested = mode
+        self._display_mode = mode
+
+    def set_display_index(self, index: int) -> None:
+        """Set the requested and current display index (resolved later)."""
+        self._display_index_requested = int(index)
+        self._display_index = int(index)
+
+    @property
+    def active_display_indices(self) -> list[int]:
+        """SDL display indices of the active span/mirror layouts (a copy)."""
+        return list(self._active_display_indices)
 
     def supported_display_modes(self) -> tuple[str, ...]:
         """Return the full list of runtime-supported display modes."""
