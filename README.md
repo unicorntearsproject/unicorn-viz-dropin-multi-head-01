@@ -3,7 +3,7 @@
 **Version 1.1.0-rc.5**
 
 
-A system drop-in for [unicorn-viz](https://github.com/iDoMeteor/unicorn-viz).
+A system drop-in for [unicorn-viz](https://github.com/unicorntearsproject/unicorn-viz).
 
 ## Description
 
